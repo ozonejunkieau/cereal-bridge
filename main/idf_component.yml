@@ -1,0 +1,4 @@
+dependencies:
+  igrr/rfc2217-server: "^0.4.0"
+  espressif/mdns: "^1.0.0"
+  idf: ">=5.0.0"

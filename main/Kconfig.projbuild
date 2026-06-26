@@ -1,0 +1,48 @@
+menu "RFC2217 Bridge Configuration"
+
+    choice BRIDGE_BOARD
+        prompt "Target board"
+        default BRIDGE_BOARD_POESP32
+        help
+            Select the target hardware board.
+
+        config BRIDGE_BOARD_POESP32
+            bool "M5Stack PoESP32 (IP101G)"
+
+        config BRIDGE_BOARD_OLIMEX_POE
+            bool "Olimex ESP32-PoE (LAN8710A)"
+    endchoice
+
+    config BRIDGE_UART_TXD_PIN
+        int "UART TX GPIO"
+        default 17 if BRIDGE_BOARD_POESP32
+        default 4 if BRIDGE_BOARD_OLIMEX_POE
+
+    config BRIDGE_UART_RXD_PIN
+        int "UART RX GPIO"
+        default 16 if BRIDGE_BOARD_POESP32
+        default 36 if BRIDGE_BOARD_OLIMEX_POE
+
+    config BRIDGE_ETH_MDC_PIN
+        int "Ethernet MDC GPIO"
+        default 23
+
+    config BRIDGE_ETH_MDIO_PIN
+        int "Ethernet MDIO GPIO"
+        default 18
+
+    config BRIDGE_ETH_PHY_ADDR
+        int "Ethernet PHY address"
+        default 1 if BRIDGE_BOARD_POESP32
+        default 0 if BRIDGE_BOARD_OLIMEX_POE
+
+    config BRIDGE_PHY_POWER_PIN
+        int "PHY power enable GPIO (-1 to disable)"
+        default -1
+        depends on BRIDGE_BOARD_OLIMEX_POE
+        help
+            GPIO that enables power to the Ethernet PHY.
+            Olimex ESP32-PoE (non-ISO) uses GPIO12.
+            Set to -1 if not needed (e.g. ESP32-PoE-ISO).
+
+endmenu

@@ -1,0 +1,10 @@
+# M5Stack PoESP32 board overrides
+# Layer on top of sdkconfig.defaults:
+#   idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.m5stack" build
+
+# Board selection
+CONFIG_BRIDGE_BOARD_POESP32=y
+CONFIG_BRIDGE_BOARD_OLIMEX_POE=n
+
+# PHY chip
+CONFIG_ETH_PHY_IP101=y

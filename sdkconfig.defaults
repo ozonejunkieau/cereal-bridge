@@ -1,0 +1,61 @@
+# Target
+CONFIG_IDF_TARGET="esp32"
+
+# Ethernet - internal MAC (PHY chip selected per board in sdkconfig.defaults.<board>)
+CONFIG_ETH_ENABLED=y
+CONFIG_ETH_USE_ESP32_EMAC=y
+# Disable WiFi and Bluetooth (ESP32-WROOM-32U variant has no antenna anyway)
+CONFIG_ESP_WIFI_ENABLED=n
+CONFIG_BT_ENABLED=n
+
+# Flash size (ESP32-WROOM-32 on PoESP32 has 4 MB)
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# Custom partition table for OTA (two app slots)
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# App signing without secure boot (reject unsigned OTA images)
+# Uncomment and generate a key to enable:
+#   espsecure.py generate_signing_key --version 2 secure_boot_signing_key.pem
+# CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y
+# CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y
+
+# Compiler optimization for size (override default debug optimization)
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
+# Logging - disabled for production
+# Set to CONFIG_LOG_DEFAULT_LEVEL_DEBUG=y during development if needed
+CONFIG_LOG_DEFAULT_LEVEL_NONE=y
+CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
+
+# LWIP - enable SO_LINGER and keepalive support
+CONFIG_LWIP_SO_LINGER=y
+CONFIG_LWIP_SO_REUSE=y
+CONFIG_LWIP_TCP_KEEPALIVE=y
+# Disable DHCP server (this device is a DHCP client only)
+CONFIG_LWIP_DHCPS=n
+
+# Use larger TCP buffers for serial bridging
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=5744
+CONFIG_LWIP_TCP_WND_DEFAULT=5744
+
+# Increase UART buffer sizes
+CONFIG_UART_ISR_IN_IRAM=y
+
+# Stack sizes - RFC2217 server creates threads internally
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# Task watchdog - reboot on hang (critical for inaccessible PoE devices)
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
+CONFIG_ESP_TASK_WDT_PANIC=y
+
+# Stack overflow detection
+CONFIG_COMPILER_STACK_CHECK_MODE_NORM=y
+
+# Light heap poisoning (catches use-after-free at minimal cost)
+CONFIG_HEAP_POISONING_LIGHT=y
+
+# DHCP hostname
+CONFIG_LWIP_LOCAL_HOSTNAME="cereal-bridge"

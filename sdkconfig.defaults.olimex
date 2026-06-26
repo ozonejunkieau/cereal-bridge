@@ -1,0 +1,31 @@
+# Olimex ESP32-PoE board overrides
+# Layer on top of sdkconfig.defaults:
+#   just build olimex
+#   idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.olimex" build
+
+# Board selection
+CONFIG_BRIDGE_BOARD_POESP32=n
+CONFIG_BRIDGE_BOARD_OLIMEX_POE=y
+
+# PHY chip selection is in code (esp_eth_phy_new_lan87xx), not Kconfig
+
+# UART pins on UEXT header (GPIO17 is used by RMII clock on Olimex)
+CONFIG_BRIDGE_UART_TXD_PIN=4
+CONFIG_BRIDGE_UART_RXD_PIN=36
+
+# PHY address
+CONFIG_BRIDGE_ETH_PHY_ADDR=0
+
+# GPIO12 enables PHY power on Olimex ESP32-PoE
+CONFIG_BRIDGE_PHY_POWER_PIN=12
+
+# Olimex ESP32-PoE (WROOM): ESP32 outputs 50MHz RMII clock on GPIO17
+CONFIG_ETH_RMII_CLK_OUTPUT=y
+CONFIG_ETH_RMII_CLK_OUTPUT_GPIO0=n
+CONFIG_ETH_RMII_CLK_OUT_GPIO=17
+
+# Enable logging for testing
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+CONFIG_LOG_DEFAULT_LEVEL_NONE=n
+CONFIG_BOOTLOADER_LOG_LEVEL_INFO=y
+CONFIG_BOOTLOADER_LOG_LEVEL_NONE=n

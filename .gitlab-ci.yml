@@ -1,0 +1,67 @@
+# GitLab CI pipeline for cereal-bridge ESP-IDF firmware
+#
+# Builds flashable binaries for two board variants:
+#   - M5Stack PoESP32   (sdkconfig.defaults + sdkconfig.defaults.m5stack)
+#   - Olimex ESP32-PoE  (sdkconfig.defaults + sdkconfig.defaults.olimex)
+
+stages:
+  - build
+
+# Only run on pushes to main/master and on merge requests
+workflow:
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "master"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
+default:
+  image: espressif/idf:v5.4
+
+# Cache the ESP-IDF component manager downloads between runs
+.build_template: &build_template
+  stage: build
+  cache:
+    key: managed-components
+    paths:
+      - managed_components/
+  before_script:
+    # Ensure a clean config state so the correct sdkconfig.defaults are applied
+    - rm -f sdkconfig
+    - idf.py fullclean || true
+  artifacts:
+    expire_in: 30 days
+    paths:
+      - build/cereal-bridge.bin
+      - build/bootloader/bootloader.bin
+      - build/partition_table/partition-table.bin
+      - build/ota_data_initial.bin
+      - build/flasher_args.json
+
+# M5Stack PoESP32
+build:m5stack:
+  <<: *build_template
+  script:
+    - idf.py -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.m5stack' build
+  artifacts:
+    name: "firmware-m5stack-${CI_COMMIT_SHORT_SHA}"
+    expire_in: 30 days
+    paths:
+      - build/cereal-bridge.bin
+      - build/bootloader/bootloader.bin
+      - build/partition_table/partition-table.bin
+      - build/ota_data_initial.bin
+      - build/flasher_args.json
+
+# Olimex ESP32-PoE
+build:olimex:
+  <<: *build_template
+  script:
+    - idf.py -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.defaults.olimex' build
+  artifacts:
+    name: "firmware-olimex-esp32-poe-${CI_COMMIT_SHORT_SHA}"
+    expire_in: 30 days
+    paths:
+      - build/cereal-bridge.bin
+      - build/bootloader/bootloader.bin
+      - build/partition_table/partition-table.bin
+      - build/ota_data_initial.bin
+      - build/flasher_args.json
