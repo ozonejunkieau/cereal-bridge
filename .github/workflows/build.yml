@@ -1,0 +1,48 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    name: ${{ matrix.board }}
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v5.4
+
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [m5stack, olimex]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache managed components
+        uses: actions/cache@v4
+        with:
+          path: managed_components/
+          key: managed-components-${{ hashFiles('main/idf_component.yml') }}
+
+      - name: Clean generated config
+        run: rm -f sdkconfig
+
+      - name: Build
+        run: |
+          . /opt/esp/idf/export.sh
+          idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.${{ matrix.board }}" build
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.board }}-${{ github.sha }}
+          retention-days: 30
+          path: |
+            build/cereal-bridge.bin
+            build/bootloader/bootloader.bin
+            build/partition_table/partition-table.bin
+            build/ota_data_initial.bin
+            build/flasher_args.json
