@@ -23,10 +23,11 @@ a configurable inactivity timeout.
 
 ## Supported Hardware
 
-| Board | `just` target | PHY | UART Pins |
-|-------|--------------|-----|-----------|
-| [M5Stack PoESP32](https://docs.m5stack.com/en/unit/poesp32) | `m5stack` | IP101G | TX=GPIO17, RX=GPIO16 |
-| [Olimex ESP32-PoE](https://www.olimex.com/Products/IoT/ESP32/ESP32-POE/) | `olimex` | LAN8710A | TX=GPIO4, RX=GPIO36 |
+| Board | `just` target | PHY | UART Pins | Notes |
+|-------|--------------|-----|-----------|-------|
+| [M5Stack PoESP32](https://docs.m5stack.com/en/unit/poesp32) | `m5stack` | IP101G | TX=GPIO17, RX=GPIO16 | Up to 2 streams |
+| [Olimex ESP32-PoE](https://www.olimex.com/Products/IoT/ESP32/ESP32-POE/) | `olimex` | LAN8710A | TX=GPIO4, RX=GPIO36 | Up to 2 streams |
+| ESP32-P4 | `esp32p4` | GMAC | configurable | Up to 4 streams; GMAC eth_init pending hardware bring-up |
 
 Adding other ESP32 boards with Ethernet is straightforward -- the PHY type, pin assignments,
 and UART mapping are all configurable via Kconfig.
@@ -57,7 +58,7 @@ and UART mapping are all configurable via Kconfig.
 ## Quick Start
 
 ```bash
-just build m5stack      # or: just build olimex
+just build m5stack      # or: just build olimex | just build esp32p4
 just flash m5stack      # uses $SERIAL_PORT or /dev/tty.usbserial-0001
 just monitor            # serial monitor (Ctrl+] to exit)
 just run m5stack        # build + flash + monitor in one step

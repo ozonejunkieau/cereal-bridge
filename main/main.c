@@ -411,6 +411,17 @@ static void eth_init(void)
     }
 #endif
     esp_eth_phy_t *phy = esp_eth_phy_new_lan87xx(&phy_cfg);
+#elif CONFIG_BRIDGE_BOARD_ESP32P4
+    /* TODO: ESP32-P4 EMAC/RMII initialisation.
+     * The MAC uses esp_eth_mac_new_esp32() with ETH_ESP32_EMAC_DEFAULT_CONFIG(),
+     * which on esp32p4 expands to an RMII config with GPIO-matrix pin assignments
+     * (TX_EN=49, TXD0=34, TXD1=35, CRS_DV=28, RXD0=29, RXD1=30) and an external
+     * 50 MHz RMII clock on GPIO50. MDC=31, MDIO=27 by default.
+     * The PHY chip depends on your specific ESP32-P4 board — update emac_cfg
+     * and the phy selection below, then remove this #error.
+     * Refer to esp-idf/examples/ethernet/basic built for the esp32p4 target. */
+    #error "ESP32-P4 eth_init not yet implemented — see TODO above"
+    esp_eth_phy_t *phy = NULL; /* suppress unused-variable warnings during review */
 #endif
 
     esp_eth_config_t eth_cfg = ETH_DEFAULT_CONFIG(mac, phy);
@@ -749,6 +760,18 @@ void app_main(void)
     s_streams[1].tcp_port = CONFIG_BRIDGE_STREAM1_PORT;
     s_streams[1].txd_pin  = CONFIG_BRIDGE_STREAM1_TXD_PIN;
     s_streams[1].rxd_pin  = CONFIG_BRIDGE_STREAM1_RXD_PIN;
+#endif
+#if CONFIG_BRIDGE_STREAM_COUNT >= 3
+    s_streams[2].uart_num = CONFIG_BRIDGE_STREAM2_UART_NUM;
+    s_streams[2].tcp_port = CONFIG_BRIDGE_STREAM2_PORT;
+    s_streams[2].txd_pin  = CONFIG_BRIDGE_STREAM2_TXD_PIN;
+    s_streams[2].rxd_pin  = CONFIG_BRIDGE_STREAM2_RXD_PIN;
+#endif
+#if CONFIG_BRIDGE_STREAM_COUNT >= 4
+    s_streams[3].uart_num = CONFIG_BRIDGE_STREAM3_UART_NUM;
+    s_streams[3].tcp_port = CONFIG_BRIDGE_STREAM3_PORT;
+    s_streams[3].txd_pin  = CONFIG_BRIDGE_STREAM3_TXD_PIN;
+    s_streams[3].rxd_pin  = CONFIG_BRIDGE_STREAM3_RXD_PIN;
 #endif
 
     /* Init semaphores */

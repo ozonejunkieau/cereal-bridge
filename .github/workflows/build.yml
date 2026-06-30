@@ -10,6 +10,7 @@ jobs:
   build:
     name: ${{ matrix.board }}
     runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.continue-on-error == true }}
     container:
       image: espressif/idf:v5.4
 
@@ -23,6 +24,9 @@ jobs:
             sdkconfig: "sdkconfig.defaults;sdkconfig.defaults.olimex"
           - board: m5stack-2stream
             sdkconfig: "sdkconfig.defaults;sdkconfig.defaults.m5stack;sdkconfig.defaults.m5stack-2stream"
+          - board: esp32p4
+            sdkconfig: "sdkconfig.defaults;sdkconfig.defaults.esp32p4"
+            continue-on-error: true
 
     steps:
       - uses: actions/checkout@v4

@@ -1,0 +1,27 @@
+# ESP32-P4 board configuration
+# Layer on top of sdkconfig.defaults:
+#   idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.esp32p4" build
+#
+# NOTE: requires 'idf.py set-target esp32p4' before first build — this regenerates
+# the CMake build system for the ESP32-P4 chip.
+
+# IDF target (must match 'idf.py set-target esp32p4')
+CONFIG_IDF_TARGET="esp32p4"
+
+# Board selection
+CONFIG_BRIDGE_BOARD_POESP32=n
+CONFIG_BRIDGE_BOARD_OLIMEX_POE=n
+CONFIG_BRIDGE_BOARD_ESP32P4=y
+
+# Flash size — adjust for your specific ESP32-P4 module
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+
+# Up to 4 streams on ESP32-P4 (UART0 reserved for console)
+CONFIG_BRIDGE_STREAM_COUNT=1
+CONFIG_BRIDGE_STREAM0_UART_NUM=1
+CONFIG_BRIDGE_STREAM0_TXD_PIN=4
+CONFIG_BRIDGE_STREAM0_RXD_PIN=5
+CONFIG_BRIDGE_STREAM0_PORT=2217
+
+# NOTE: Stream 1–3 GPIO pins require hardware schematic verification
+# before enabling BRIDGE_STREAM_COUNT > 1.
