@@ -1,0 +1,12 @@
+# M5Stack PoESP32 — two-stream overlay
+# Layer on top of sdkconfig.defaults and sdkconfig.defaults.m5stack:
+#   idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.m5stack;sdkconfig.defaults.m5stack-2stream" build
+#
+# WARNING: BRIDGE_STREAM1_TXD_PIN and BRIDGE_STREAM1_RXD_PIN are set to 0 (placeholder).
+# Set them to valid free GPIO pins for your hardware before flashing.
+
+CONFIG_BRIDGE_STREAM_COUNT=2
+CONFIG_BRIDGE_STREAM1_UART_NUM=1
+CONFIG_BRIDGE_STREAM1_TXD_PIN=0
+CONFIG_BRIDGE_STREAM1_RXD_PIN=0
+CONFIG_BRIDGE_STREAM1_PORT=2218

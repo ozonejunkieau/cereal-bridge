@@ -16,7 +16,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [m5stack, olimex]
+        include:
+          - board: m5stack
+            sdkconfig: "sdkconfig.defaults;sdkconfig.defaults.m5stack"
+          - board: olimex
+            sdkconfig: "sdkconfig.defaults;sdkconfig.defaults.olimex"
+          - board: m5stack-2stream
+            sdkconfig: "sdkconfig.defaults;sdkconfig.defaults.m5stack;sdkconfig.defaults.m5stack-2stream"
 
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +39,7 @@ jobs:
       - name: Build
         run: |
           . /opt/esp/idf/export.sh
-          idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.${{ matrix.board }}" build
+          idf.py -D SDKCONFIG_DEFAULTS="${{ matrix.sdkconfig }}" build
 
       - name: Upload firmware
         uses: actions/upload-artifact@v4

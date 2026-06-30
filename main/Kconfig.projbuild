@@ -15,8 +15,9 @@ menu "RFC2217 Bridge Configuration"
 
     config BRIDGE_MAX_STREAMS
         int
+        default 2 if BRIDGE_BOARD_POESP32
+        default 2 if BRIDGE_BOARD_OLIMEX_POE
         default 1
-        # Phase 2 will add per-board defaults; 1 is safe for now
 
     config BRIDGE_STREAM_COUNT
         int "Number of active UART bridges"
@@ -43,6 +44,28 @@ menu "RFC2217 Bridge Configuration"
         config BRIDGE_STREAM0_PORT
             int "TCP listen port"
             default 2217
+            range 1024 65535
+
+    endmenu
+
+    menu "Stream 1"
+        depends on BRIDGE_STREAM_COUNT >= 2
+
+        config BRIDGE_STREAM1_UART_NUM
+            int "UART number"
+            default 1
+
+        config BRIDGE_STREAM1_TXD_PIN
+            int "TX GPIO (set in board sdkconfig overlay)"
+            default 0
+
+        config BRIDGE_STREAM1_RXD_PIN
+            int "RX GPIO (set in board sdkconfig overlay)"
+            default 0
+
+        config BRIDGE_STREAM1_PORT
+            int "TCP listen port"
+            default 2218
             range 1024 65535
 
     endmenu

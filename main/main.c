@@ -360,10 +360,18 @@ static void mdns_advertise(const esp_app_desc_t *app)
         { "project", app->project_name },
         { "idf_ver", app->idf_ver },
     };
-    ESP_ERROR_CHECK(mdns_service_add(s_hostname, "_rfc2217", "_tcp",
-                                      s_streams[0].tcp_port, txt,
-                                      sizeof(txt) / sizeof(txt[0])));
-    ESP_LOGI(TAG, "mDNS started: %s._rfc2217._tcp on port %d", s_hostname, s_streams[0].tcp_port);
+
+    for (int i = 0; i < s_stream_count; i++) {
+        char svc_instance[sizeof(s_hostname) + 10];
+        snprintf(svc_instance, sizeof(svc_instance), "%s UART%d", s_hostname, s_streams[i].uart_num);
+
+        ESP_ERROR_CHECK(mdns_service_add(svc_instance, "_rfc2217", "_tcp",
+                                         s_streams[i].tcp_port, txt,
+                                         sizeof(txt) / sizeof(txt[0])));
+        ESP_LOGI(TAG, "mDNS: %s on port %d", svc_instance, s_streams[i].tcp_port);
+    }
+
+    ESP_LOGI(TAG, "mDNS: %d service(s) registered", s_stream_count);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -730,11 +738,18 @@ void app_main(void)
     s_eth_event_group = xEventGroupCreate();
 
     /* Populate stream 0 from Kconfig */
-    s_stream_count = CONFIG_BRIDGE_STREAM_COUNT;  /* = 1 in Phase 1 */
+    s_stream_count = CONFIG_BRIDGE_STREAM_COUNT;
     s_streams[0].uart_num = CONFIG_BRIDGE_STREAM0_UART_NUM;
     s_streams[0].tcp_port = CONFIG_BRIDGE_STREAM0_PORT;
     s_streams[0].txd_pin  = CONFIG_BRIDGE_STREAM0_TXD_PIN;
     s_streams[0].rxd_pin  = CONFIG_BRIDGE_STREAM0_RXD_PIN;
+
+#if CONFIG_BRIDGE_STREAM_COUNT >= 2
+    s_streams[1].uart_num = CONFIG_BRIDGE_STREAM1_UART_NUM;
+    s_streams[1].tcp_port = CONFIG_BRIDGE_STREAM1_PORT;
+    s_streams[1].txd_pin  = CONFIG_BRIDGE_STREAM1_TXD_PIN;
+    s_streams[1].rxd_pin  = CONFIG_BRIDGE_STREAM1_RXD_PIN;
+#endif
 
     /* Init semaphores */
     for (int i = 0; i < s_stream_count; i++) {
