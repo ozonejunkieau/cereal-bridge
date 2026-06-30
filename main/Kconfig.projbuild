@@ -13,15 +13,39 @@ menu "RFC2217 Bridge Configuration"
             bool "Olimex ESP32-PoE (LAN8710A)"
     endchoice
 
-    config BRIDGE_UART_TXD_PIN
-        int "UART TX GPIO"
-        default 17 if BRIDGE_BOARD_POESP32
-        default 4 if BRIDGE_BOARD_OLIMEX_POE
+    config BRIDGE_MAX_STREAMS
+        int
+        default 1
+        # Phase 2 will add per-board defaults; 1 is safe for now
 
-    config BRIDGE_UART_RXD_PIN
-        int "UART RX GPIO"
-        default 16 if BRIDGE_BOARD_POESP32
-        default 36 if BRIDGE_BOARD_OLIMEX_POE
+    config BRIDGE_STREAM_COUNT
+        int "Number of active UART bridges"
+        range 1 BRIDGE_MAX_STREAMS
+        default 1
+
+    menu "Stream 0"
+
+        config BRIDGE_STREAM0_UART_NUM
+            int "UART number"
+            default 2 if BRIDGE_BOARD_POESP32
+            default 2 if BRIDGE_BOARD_OLIMEX_POE
+
+        config BRIDGE_STREAM0_TXD_PIN
+            int "TX GPIO"
+            default 17 if BRIDGE_BOARD_POESP32
+            default 4  if BRIDGE_BOARD_OLIMEX_POE
+
+        config BRIDGE_STREAM0_RXD_PIN
+            int "RX GPIO"
+            default 16 if BRIDGE_BOARD_POESP32
+            default 36 if BRIDGE_BOARD_OLIMEX_POE
+
+        config BRIDGE_STREAM0_PORT
+            int "TCP listen port"
+            default 2217
+            range 1024 65535
+
+    endmenu
 
     config BRIDGE_ETH_MDC_PIN
         int "Ethernet MDC GPIO"

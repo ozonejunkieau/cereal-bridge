@@ -41,10 +41,6 @@ static const char *TAG = "rfc2217_bridge";
 /* Configuration                                                               */
 /* -------------------------------------------------------------------------- */
 
-#define RFC2217_PORT            2217
-#define UART_PORT_NUM           UART_NUM_2
-#define UART_RXD_PIN            CONFIG_BRIDGE_UART_RXD_PIN
-#define UART_TXD_PIN            CONFIG_BRIDGE_UART_TXD_PIN
 #define UART_RTS_PIN            UART_PIN_NO_CHANGE
 #define UART_CTS_PIN            UART_PIN_NO_CHANGE
 #define UART_DEFAULT_BAUD       9600
@@ -65,26 +61,41 @@ static const char *TAG = "rfc2217_bridge";
 #define ETH_PHY_ADDR            CONFIG_BRIDGE_ETH_PHY_ADDR
 
 /* -------------------------------------------------------------------------- */
+/* Per-stream state struct                                                     */
+/* -------------------------------------------------------------------------- */
+
+#define MAX_STREAMS 5
+
+typedef struct {
+    int                uart_num;
+    int                tcp_port;
+    int                txd_pin;
+    int                rxd_pin;
+    rfc2217_server_t   server;
+    volatile bool      server_running;
+    volatile bool      client_active;
+    SemaphoreHandle_t  client_connected;
+    SemaphoreHandle_t  client_disconnected;
+    volatile TickType_t last_activity;
+    QueueHandle_t      uart_event_queue;
+    volatile uint32_t  uart_frame_errors;
+    volatile uint32_t  uart_parity_errors;
+    volatile uint32_t  uart_overflows;
+} bridge_stream_t;
+
+static bridge_stream_t s_streams[MAX_STREAMS];
+static int s_stream_count;
+
+/* -------------------------------------------------------------------------- */
 /* Globals                                                                     */
 /* -------------------------------------------------------------------------- */
 
 static EventGroupHandle_t s_eth_event_group;
 #define ETH_CONNECTED_BIT       BIT0
 
-static rfc2217_server_t s_rfc2217 = NULL;
-static SemaphoreHandle_t s_client_connected;
-static SemaphoreHandle_t s_client_disconnected;
-static volatile TickType_t s_last_activity = 0;
-static volatile bool s_server_running = false;
-static volatile bool s_client_active = false;
 static TickType_t s_boot_tick = 0;
 
 static char s_hostname[24];
-
-static QueueHandle_t s_uart_event_queue;
-static volatile uint32_t s_uart_frame_errors = 0;
-static volatile uint32_t s_uart_parity_errors = 0;
-static volatile uint32_t s_uart_overflows = 0;
 
 /* -------------------------------------------------------------------------- */
 /* UART helpers                                                                */
@@ -95,7 +106,7 @@ static volatile uint32_t s_uart_overflows = 0;
  *
  * Called between client sessions to ensure a clean state.
  */
-static void uart_reset_defaults(void)
+static void uart_reset_defaults(bridge_stream_t *s)
 {
     uart_config_t cfg = {
         .baud_rate  = UART_DEFAULT_BAUD,
@@ -105,34 +116,35 @@ static void uart_reset_defaults(void)
         .flow_ctrl  = UART_HW_FLOWCTRL_DISABLE,
         .source_clk = UART_SCLK_DEFAULT,
     };
-    ESP_ERROR_CHECK(uart_param_config(UART_PORT_NUM, &cfg));
-    uart_flush(UART_PORT_NUM);
+    ESP_ERROR_CHECK(uart_param_config(s->uart_num, &cfg));
+    uart_flush(s->uart_num);
     ESP_LOGI(TAG, "UART reset to %d 8N1", UART_DEFAULT_BAUD);
 }
 
 static void uart_error_task(void *pvParameters)
 {
+    bridge_stream_t *s = (bridge_stream_t *)pvParameters;
     uart_event_t event;
     while (true) {
-        if (xQueueReceive(s_uart_event_queue, &event, portMAX_DELAY)) {
+        if (xQueueReceive(s->uart_event_queue, &event, portMAX_DELAY)) {
             switch (event.type) {
                 case UART_FRAME_ERR:
-                    s_uart_frame_errors++;
-                    ESP_LOGW(TAG, "UART frame error (total: %lu)", (unsigned long)s_uart_frame_errors);
+                    s->uart_frame_errors++;
+                    ESP_LOGW(TAG, "UART frame error (total: %lu)", (unsigned long)s->uart_frame_errors);
                     break;
                 case UART_PARITY_ERR:
-                    s_uart_parity_errors++;
-                    ESP_LOGW(TAG, "UART parity error (total: %lu)", (unsigned long)s_uart_parity_errors);
+                    s->uart_parity_errors++;
+                    ESP_LOGW(TAG, "UART parity error (total: %lu)", (unsigned long)s->uart_parity_errors);
                     break;
                 case UART_BUFFER_FULL:
-                    s_uart_overflows++;
-                    ESP_LOGW(TAG, "UART RX buffer full (total: %lu)", (unsigned long)s_uart_overflows);
+                    s->uart_overflows++;
+                    ESP_LOGW(TAG, "UART RX buffer full (total: %lu)", (unsigned long)s->uart_overflows);
                     break;
                 case UART_FIFO_OVF:
-                    s_uart_overflows++;
-                    ESP_LOGW(TAG, "UART FIFO overflow (total: %lu)", (unsigned long)s_uart_overflows);
-                    uart_flush_input(UART_PORT_NUM);
-                    xQueueReset(s_uart_event_queue);
+                    s->uart_overflows++;
+                    ESP_LOGW(TAG, "UART FIFO overflow (total: %lu)", (unsigned long)s->uart_overflows);
+                    uart_flush_input(s->uart_num);
+                    xQueueReset(s->uart_event_queue);
                     break;
                 default:
                     break;
@@ -156,10 +168,13 @@ static void eth_event_handler(void *arg, esp_event_base_t base,
             case ETHERNET_EVENT_DISCONNECTED:
                 ESP_LOGW(TAG, "ETH link down");
                 xEventGroupClearBits(s_eth_event_group, ETH_CONNECTED_BIT);
-                if (s_server_running && s_rfc2217) {
-                    ESP_LOGI(TAG, "Stopping RFC2217 server (link lost)");
-                    rfc2217_server_stop(s_rfc2217);
-                    s_server_running = false;
+                for (int i = 0; i < s_stream_count; i++) {
+                    bridge_stream_t *s = &s_streams[i];
+                    if (s->server_running && s->server) {
+                        ESP_LOGI(TAG, "Stopping RFC2217 server %d (link lost)", i);
+                        rfc2217_server_stop(s->server);
+                        s->server_running = false;
+                    }
                 }
                 break;
             default:
@@ -176,9 +191,9 @@ static void eth_event_handler(void *arg, esp_event_base_t base,
 /* Inactivity tracking                                                         */
 /* -------------------------------------------------------------------------- */
 
-static void reset_activity_timer(void)
+static void reset_activity_timer(bridge_stream_t *s)
 {
-    s_last_activity = xTaskGetTickCount();
+    s->last_activity = xTaskGetTickCount();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -187,24 +202,25 @@ static void reset_activity_timer(void)
 
 static unsigned on_baudrate(void *ctx, unsigned requested_baud)
 {
+    bridge_stream_t *s = (bridge_stream_t *)ctx;
     uint32_t current = 0;
-    uart_get_baudrate(UART_PORT_NUM, &current);
+    uart_get_baudrate(s->uart_num, &current);
 
     if (requested_baud < BAUD_MIN || requested_baud > BAUD_MAX) {
         ESP_LOGW(TAG, "Baud rate %u out of range [%d..%d], keeping %lu",
                  requested_baud, BAUD_MIN, BAUD_MAX, (unsigned long)current);
-        reset_activity_timer();
+        reset_activity_timer(s);
         return (unsigned)current;
     }
 
-    uart_flush(UART_PORT_NUM);
-    uart_set_baudrate(UART_PORT_NUM, requested_baud);
+    uart_flush(s->uart_num);
+    uart_set_baudrate(s->uart_num, requested_baud);
 
     uint32_t actual = 0;
-    uart_get_baudrate(UART_PORT_NUM, &actual);
+    uart_get_baudrate(s->uart_num, &actual);
     ESP_LOGI(TAG, "Baud rate change: %lu -> %u (hw: %lu)",
              (unsigned long)current, requested_baud, (unsigned long)actual);
-    reset_activity_timer();
+    reset_activity_timer(s);
     /* Return the requested value if the hardware rate is within 2% tolerance.
      * ESP32 UART divisor can't hit all rates exactly (e.g. 115200 → 115201),
      * and RFC2217 clients reject mismatches. */
@@ -220,13 +236,14 @@ static unsigned on_baudrate(void *ctx, unsigned requested_baud)
 
 static rfc2217_control_t on_control(void *ctx, rfc2217_control_t ctrl)
 {
-    reset_activity_timer();
+    bridge_stream_t *s = (bridge_stream_t *)ctx;
+    reset_activity_timer(s);
 
     switch (ctrl) {
         /* Flow control */
         case RFC2217_CONTROL_SET_NO_FLOW_CONTROL:
-            uart_flush(UART_PORT_NUM);
-            uart_set_hw_flow_ctrl(UART_PORT_NUM, UART_HW_FLOWCTRL_DISABLE, 0);
+            uart_flush(s->uart_num);
+            uart_set_hw_flow_ctrl(s->uart_num, UART_HW_FLOWCTRL_DISABLE, 0);
             ESP_LOGI(TAG, "Flow control: disabled");
             return RFC2217_CONTROL_SET_NO_FLOW_CONTROL;
 
@@ -273,35 +290,39 @@ static rfc2217_control_t on_control(void *ctx, rfc2217_control_t ctrl)
 
 static void on_client_connected(void *ctx)
 {
+    bridge_stream_t *s = (bridge_stream_t *)ctx;
     ESP_LOGI(TAG, "Client connected");
-    s_client_active = true;
-    reset_activity_timer();
-    xSemaphoreGive(s_client_connected);
+    s->client_active = true;
+    reset_activity_timer(s);
+    xSemaphoreGive(s->client_connected);
 }
 
 static void on_client_disconnected(void *ctx)
 {
+    bridge_stream_t *s = (bridge_stream_t *)ctx;
     ESP_LOGI(TAG, "Client disconnected");
-    s_client_active = false;
-    xSemaphoreGive(s_client_disconnected);
+    s->client_active = false;
+    xSemaphoreGive(s->client_disconnected);
 }
 
 static rfc2217_purge_t on_purge(void *ctx, rfc2217_purge_t requested_purge)
 {
+    bridge_stream_t *s = (bridge_stream_t *)ctx;
+
     switch (requested_purge) {
         case RFC2217_PURGE_RECEIVE:
-            uart_flush_input(UART_PORT_NUM);
+            uart_flush_input(s->uart_num);
             ESP_LOGI(TAG, "Purge: RX buffer flushed");
             break;
 
         case RFC2217_PURGE_TRANSMIT:
-            uart_wait_tx_done(UART_PORT_NUM, pdMS_TO_TICKS(100));
+            uart_wait_tx_done(s->uart_num, pdMS_TO_TICKS(100));
             ESP_LOGI(TAG, "Purge: TX drain complete");
             break;
 
         case RFC2217_PURGE_BOTH:
-            uart_flush_input(UART_PORT_NUM);
-            uart_wait_tx_done(UART_PORT_NUM, pdMS_TO_TICKS(100));
+            uart_flush_input(s->uart_num);
+            uart_wait_tx_done(s->uart_num, pdMS_TO_TICKS(100));
             ESP_LOGI(TAG, "Purge: RX flushed + TX drained");
             break;
 
@@ -310,14 +331,15 @@ static rfc2217_purge_t on_purge(void *ctx, rfc2217_purge_t requested_purge)
             break;
     }
 
-    reset_activity_timer();
+    reset_activity_timer(s);
     return requested_purge;
 }
 
 static void on_data_received(void *ctx, const uint8_t *data, size_t len)
 {
-    reset_activity_timer();
-    uart_write_bytes(UART_PORT_NUM, (const char *)data, len);
+    bridge_stream_t *s = (bridge_stream_t *)ctx;
+    reset_activity_timer(s);
+    uart_write_bytes(s->uart_num, (const char *)data, len);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -339,9 +361,9 @@ static void mdns_advertise(const esp_app_desc_t *app)
         { "idf_ver", app->idf_ver },
     };
     ESP_ERROR_CHECK(mdns_service_add(s_hostname, "_rfc2217", "_tcp",
-                                      RFC2217_PORT, txt,
+                                      s_streams[0].tcp_port, txt,
                                       sizeof(txt) / sizeof(txt[0])));
-    ESP_LOGI(TAG, "mDNS started: %s._rfc2217._tcp on port %d", s_hostname, RFC2217_PORT);
+    ESP_LOGI(TAG, "mDNS started: %s._rfc2217._tcp on port %d", s_hostname, s_streams[0].tcp_port);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -400,7 +422,7 @@ static void eth_init(void)
 /* UART initialisation                                                         */
 /* -------------------------------------------------------------------------- */
 
-static void uart_init(void)
+static void uart_init(bridge_stream_t *s)
 {
     uart_config_t cfg = {
         .baud_rate  = UART_DEFAULT_BAUD,
@@ -410,12 +432,12 @@ static void uart_init(void)
         .flow_ctrl  = UART_HW_FLOWCTRL_DISABLE,
         .source_clk = UART_SCLK_DEFAULT,
     };
-    ESP_ERROR_CHECK(uart_driver_install(UART_PORT_NUM,
+    ESP_ERROR_CHECK(uart_driver_install(s->uart_num,
                                         UART_BUF_SIZE * 2, UART_BUF_SIZE * 2,
-                                        20, &s_uart_event_queue, 0));
-    ESP_ERROR_CHECK(uart_param_config(UART_PORT_NUM, &cfg));
-    ESP_ERROR_CHECK(uart_set_pin(UART_PORT_NUM,
-                                  UART_TXD_PIN, UART_RXD_PIN,
+                                        20, &s->uart_event_queue, 0));
+    ESP_ERROR_CHECK(uart_param_config(s->uart_num, &cfg));
+    ESP_ERROR_CHECK(uart_set_pin(s->uart_num,
+                                  s->txd_pin, s->rxd_pin,
                                   UART_RTS_PIN, UART_CTS_PIN));
 }
 
@@ -423,20 +445,20 @@ static void uart_init(void)
 /* Server lifecycle helpers                                                    */
 /* -------------------------------------------------------------------------- */
 
-static void server_start(void)
+static void server_start(bridge_stream_t *s)
 {
-    if (!s_server_running) {
-        ESP_ERROR_CHECK(rfc2217_server_start(s_rfc2217));
-        s_server_running = true;
-        ESP_LOGI(TAG, "RFC2217 server started on port %d", RFC2217_PORT);
+    if (!s->server_running) {
+        ESP_ERROR_CHECK(rfc2217_server_start(s->server));
+        s->server_running = true;
+        ESP_LOGI(TAG, "RFC2217 server started on port %d", s->tcp_port);
     }
 }
 
-static void server_stop(void)
+static void server_stop(bridge_stream_t *s)
 {
-    if (s_server_running) {
-        rfc2217_server_stop(s_rfc2217);
-        s_server_running = false;
+    if (s->server_running) {
+        rfc2217_server_stop(s->server);
+        s->server_running = false;
         ESP_LOGI(TAG, "RFC2217 server stopped");
     }
 }
@@ -465,27 +487,46 @@ static const char *ota_state_str(void)
 static esp_err_t status_handler(httpd_req_t *req)
 {
     const esp_app_desc_t *app = esp_app_get_description();
-    uint32_t baud = 0;
-    uart_get_baudrate(UART_PORT_NUM, &baud);
     uint32_t uptime_s = (xTaskGetTickCount() - s_boot_tick) / configTICK_RATE_HZ;
 
-    char buf[320];
-    int len = snprintf(buf, sizeof(buf),
-        "{\"project\":\"%s\",\"version\":\"%s\",\"idf\":\"%s\","
-        "\"uptime_s\":%" PRIu32 ",\"baud\":%" PRIu32 ","
-        "\"client_connected\":%s,"
-        "\"uart_frame_errors\":%" PRIu32 ","
-        "\"uart_parity_errors\":%" PRIu32 ","
-        "\"uart_overflows\":%" PRIu32 ","
-        "\"ota_state\":\"%s\"}",
-        app->project_name, app->version, app->idf_ver,
-        uptime_s, baud,
-        s_client_active ? "true" : "false",
-        s_uart_frame_errors, s_uart_parity_errors, s_uart_overflows,
-        ota_state_str());
+    char buf[1600];
+    int pos = 0;
+
+    pos += snprintf(buf + pos, sizeof(buf) - pos,
+        "{\"hostname\":\"%s\","
+        "\"version\":\"2\","
+        "\"idf\":\"%s\","
+        "\"uptime_s\":%" PRIu32 ","
+        "\"ota_state\":\"%s\","
+        "\"streams\":[",
+        s_hostname, app->idf_ver, uptime_s, ota_state_str());
+
+    for (int i = 0; i < s_stream_count && pos < (int)sizeof(buf) - 2; i++) {
+        bridge_stream_t *s = &s_streams[i];
+        uint32_t baud = 0;
+        uart_get_baudrate(s->uart_num, &baud);
+
+        if (i > 0) {
+            pos += snprintf(buf + pos, sizeof(buf) - pos, ",");
+        }
+        pos += snprintf(buf + pos, sizeof(buf) - pos,
+            "{\"index\":%d,"
+            "\"uart\":%d,"
+            "\"port\":%d,"
+            "\"baud\":%" PRIu32 ","
+            "\"client_connected\":%s,"
+            "\"uart_frame_errors\":%" PRIu32 ","
+            "\"uart_parity_errors\":%" PRIu32 ","
+            "\"uart_overflows\":%" PRIu32 "}",
+            i, s->uart_num, s->tcp_port, baud,
+            s->client_active ? "true" : "false",
+            s->uart_frame_errors, s->uart_parity_errors, s->uart_overflows);
+    }
+
+    pos += snprintf(buf + pos, sizeof(buf) - pos, "]}");
 
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_send(req, buf, len);
+    return httpd_resp_send(req, buf, pos);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -601,6 +642,68 @@ static void status_server_start(void)
 }
 
 /* -------------------------------------------------------------------------- */
+/* Per-stream forwarding task                                                  */
+/* -------------------------------------------------------------------------- */
+
+static void stream_task(void *arg)
+{
+    bridge_stream_t *s = (bridge_stream_t *)arg;
+
+    while (true) {
+        /* If the server was stopped (e.g. link loss), wait for IP and restart */
+        if (!s->server_running) {
+            ESP_LOGI(TAG, "Waiting for ETH link to restart server...");
+            xEventGroupWaitBits(s_eth_event_group, ETH_CONNECTED_BIT,
+                                pdFALSE, pdTRUE, portMAX_DELAY);
+            server_start(s);
+        }
+
+        if (xSemaphoreTake(s->client_connected, pdMS_TO_TICKS(1000)) != pdTRUE) {
+            continue;  /* Re-check server state periodically */
+        }
+        reset_activity_timer(s);
+
+        static uint8_t uart_buf[UART_BUF_SIZE];
+        const TickType_t timeout_ticks = pdMS_TO_TICKS(INACTIVITY_TIMEOUT_SEC * 1000);
+
+        while (xSemaphoreTake(s->client_disconnected, 0) != pdTRUE) {
+            /* If server was stopped mid-session (link loss), bail out */
+            if (!s->server_running) {
+                ESP_LOGW(TAG, "Server stopped during active session");
+                xSemaphoreTake(s->client_disconnected, pdMS_TO_TICKS(1000));
+                break;
+            }
+
+            int len = uart_read_bytes(s->uart_num, uart_buf, sizeof(uart_buf),
+                                      pdMS_TO_TICKS(20));
+            if (len > 0 && s->server_running) {
+                reset_activity_timer(s);
+                int err = rfc2217_server_send_data(s->server, uart_buf, (size_t)len);
+                if (err != 0) {
+                    ESP_LOGW(TAG, "Send failed (%d), ending session", err);
+                    break;
+                }
+            }
+
+            /* Inactivity watchdog */
+            if ((xTaskGetTickCount() - s->last_activity) > timeout_ticks) {
+                ESP_LOGW(TAG, "Inactivity timeout (%ds), disconnecting client",
+                         INACTIVITY_TIMEOUT_SEC);
+                server_stop(s);
+                /* Drain the disconnect semaphore if the stop triggered the callback */
+                xSemaphoreTake(s->client_disconnected, pdMS_TO_TICKS(1000));
+                uart_reset_defaults(s);
+                server_start(s);
+                break;
+            }
+        }
+
+        /* Session ended — reset UART for next client */
+        uart_reset_defaults(s);
+    }
+}
+
+/* -------------------------------------------------------------------------- */
 /* Entry point                                                                 */
 /* -------------------------------------------------------------------------- */
 
@@ -625,11 +728,26 @@ void app_main(void)
     ESP_LOGI(TAG, "Hostname: %s", s_hostname);
 
     s_eth_event_group = xEventGroupCreate();
-    s_client_connected = xSemaphoreCreateBinary();
-    s_client_disconnected = xSemaphoreCreateBinary();
 
-    uart_init();
-    xTaskCreate(uart_error_task, "uart_err", 2048, NULL, tskIDLE_PRIORITY + 1, NULL);
+    /* Populate stream 0 from Kconfig */
+    s_stream_count = CONFIG_BRIDGE_STREAM_COUNT;  /* = 1 in Phase 1 */
+    s_streams[0].uart_num = CONFIG_BRIDGE_STREAM0_UART_NUM;
+    s_streams[0].tcp_port = CONFIG_BRIDGE_STREAM0_PORT;
+    s_streams[0].txd_pin  = CONFIG_BRIDGE_STREAM0_TXD_PIN;
+    s_streams[0].rxd_pin  = CONFIG_BRIDGE_STREAM0_RXD_PIN;
+
+    /* Init semaphores */
+    for (int i = 0; i < s_stream_count; i++) {
+        s_streams[i].client_connected    = xSemaphoreCreateBinary();
+        s_streams[i].client_disconnected = xSemaphoreCreateBinary();
+    }
+
+    /* UART init + error tasks */
+    for (int i = 0; i < s_stream_count; i++) {
+        uart_init(&s_streams[i]);
+        xTaskCreate(uart_error_task, "uart_err", 2048, &s_streams[i], tskIDLE_PRIORITY + 1, NULL);
+    }
+
     eth_init();
 
     /* Wait for an IP address with a finite timeout and retry loop */
@@ -656,78 +774,29 @@ void app_main(void)
     esp_ota_mark_app_valid_cancel_rollback();
     ESP_LOGI(TAG, "OTA rollback validation: app marked valid");
 
-    /* Create and start the RFC2217 server.
+    /* Create and start RFC2217 servers and stream tasks.
      *
      * Note: single-client enforcement is handled by the component internally.
      * A second client will TCP-connect (backlog=1) but hang without RFC2217
      * negotiation until the first client disconnects. */
-    rfc2217_server_config_t cfg = {
-        .ctx                    = NULL,
-        .on_client_connected    = on_client_connected,
-        .on_client_disconnected = on_client_disconnected,
-        .on_baudrate            = on_baudrate,
-        .on_control             = on_control,
-        .on_purge               = on_purge,
-        .on_data_received       = on_data_received,
-        .port                   = RFC2217_PORT,
-        .task_stack_size        = 4096,
-        .task_priority          = tskIDLE_PRIORITY + 5,
-        .task_core_id           = tskNO_AFFINITY,
-    };
-    ESP_ERROR_CHECK(rfc2217_server_create(&cfg, &s_rfc2217));
-    server_start();
-
-    /* Main loop: wait for client, forward UART->TCP, enforce inactivity timeout */
-    while (true) {
-        /* If the server was stopped (e.g. link loss), wait for IP and restart */
-        if (!s_server_running) {
-            ESP_LOGI(TAG, "Waiting for ETH link to restart server...");
-            xEventGroupWaitBits(s_eth_event_group, ETH_CONNECTED_BIT,
-                                pdFALSE, pdTRUE, portMAX_DELAY);
-            server_start();
-        }
-
-        if (xSemaphoreTake(s_client_connected, pdMS_TO_TICKS(1000)) != pdTRUE) {
-            continue;  /* Re-check server state periodically */
-        }
-        reset_activity_timer();
-
-        static uint8_t uart_buf[UART_BUF_SIZE];
-        const TickType_t timeout_ticks = pdMS_TO_TICKS(INACTIVITY_TIMEOUT_SEC * 1000);
-
-        while (xSemaphoreTake(s_client_disconnected, 0) != pdTRUE) {
-            /* If server was stopped mid-session (link loss), bail out */
-            if (!s_server_running) {
-                ESP_LOGW(TAG, "Server stopped during active session");
-                xSemaphoreTake(s_client_disconnected, pdMS_TO_TICKS(1000));
-                break;
-            }
-
-            int len = uart_read_bytes(UART_PORT_NUM, uart_buf, sizeof(uart_buf),
-                                      pdMS_TO_TICKS(20));
-            if (len > 0 && s_server_running) {
-                reset_activity_timer();
-                int err = rfc2217_server_send_data(s_rfc2217, uart_buf, (size_t)len);
-                if (err != 0) {
-                    ESP_LOGW(TAG, "Send failed (%d), ending session", err);
-                    break;
-                }
-            }
-
-            /* Inactivity watchdog */
-            if ((xTaskGetTickCount() - s_last_activity) > timeout_ticks) {
-                ESP_LOGW(TAG, "Inactivity timeout (%ds), disconnecting client",
-                         INACTIVITY_TIMEOUT_SEC);
-                server_stop();
-                /* Drain the disconnect semaphore if the stop triggered the callback */
-                xSemaphoreTake(s_client_disconnected, pdMS_TO_TICKS(1000));
-                uart_reset_defaults();
-                server_start();
-                break;
-            }
-        }
-
-        /* Session ended — reset UART for next client */
-        uart_reset_defaults();
+    for (int i = 0; i < s_stream_count; i++) {
+        rfc2217_server_config_t cfg = {
+            .ctx                    = &s_streams[i],
+            .on_client_connected    = on_client_connected,
+            .on_client_disconnected = on_client_disconnected,
+            .on_baudrate            = on_baudrate,
+            .on_control             = on_control,
+            .on_purge               = on_purge,
+            .on_data_received       = on_data_received,
+            .port                   = s_streams[i].tcp_port,
+            .task_stack_size        = 4096,
+            .task_priority          = tskIDLE_PRIORITY + 5,
+            .task_core_id           = tskNO_AFFINITY,
+        };
+        ESP_ERROR_CHECK(rfc2217_server_create(&cfg, &s_streams[i].server));
+        server_start(&s_streams[i]);
+        xTaskCreate(stream_task, "stream", 4096, &s_streams[i], tskIDLE_PRIORITY + 3, NULL);
     }
+
+    vTaskDelete(NULL);  /* app_main exits; stream tasks run forever */
 }
