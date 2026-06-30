@@ -6,5 +6,4 @@
 CONFIG_BRIDGE_BOARD_POESP32=y
 CONFIG_BRIDGE_BOARD_OLIMEX_POE=n
 
-# PHY chip
-CONFIG_ETH_PHY_IP101=y
+# PHY chip selection is in code (esp_eth_phy_new_ip101), not Kconfig

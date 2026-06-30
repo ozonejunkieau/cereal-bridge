@@ -326,7 +326,7 @@ static void on_data_received(void *ctx, const uint8_t *data, size_t len)
 
 static void mdns_advertise(const esp_app_desc_t *app)
 {
-    char instance[40];
+    char instance[sizeof(s_hostname) + 24];
     snprintf(instance, sizeof(instance), "%s RFC2217 Serial Bridge", s_hostname);
 
     ESP_ERROR_CHECK(mdns_init());

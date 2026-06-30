@@ -29,10 +29,9 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_LOG_DEFAULT_LEVEL_NONE=y
 CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
 
-# LWIP - enable SO_LINGER and keepalive support
+# LWIP - enable SO_LINGER and SO_REUSE (keepalive enabled by default in v5.4)
 CONFIG_LWIP_SO_LINGER=y
 CONFIG_LWIP_SO_REUSE=y
-CONFIG_LWIP_TCP_KEEPALIVE=y
 # Disable DHCP server (this device is a DHCP client only)
 CONFIG_LWIP_DHCPS=n
 
